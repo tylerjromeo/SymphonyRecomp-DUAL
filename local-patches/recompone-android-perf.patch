@@ -1,0 +1,92 @@
+diff --git a/RecompOne.Runtime/Gpu/Backends/Common/GlCore.cs b/RecompOne.Runtime/Gpu/Backends/Common/GlCore.cs
+index a6986f5..43190f3 100644
+--- a/RecompOne.Runtime/Gpu/Backends/Common/GlCore.cs
++++ b/RecompOne.Runtime/Gpu/Backends/Common/GlCore.cs
+@@ -506,8 +506,38 @@ public sealed class GlCore : IGpuBackend
+         _gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+     }
+ 
++#if ANDROID
++    int _statFlushes, _statDestBlits, _statCopies, _statWrites, _statReads, _statFrames;
++    double _statWorstMs;
++    readonly System.Diagnostics.Stopwatch _statClock = System.Diagnostics.Stopwatch.StartNew();
++    long _statLastFrameTicks, _statWindowStart;
++
++    void StatFrame()
++    {
++        long now = _statClock.ElapsedTicks;
++        if (_statLastFrameTicks != 0)
++        {
++            double ms = (now - _statLastFrameTicks) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
++            if (ms > _statWorstMs) _statWorstMs = ms;
++        }
++        _statLastFrameTicks = now;
++        _statFrames++;
++        double windowMs = (now - _statWindowStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
++        if (windowMs < 1000) return;
++        Console.WriteLine($"[GpuStats] fps={_statFrames * 1000.0 / windowMs:F1} worstMs={_statWorstMs:F1} " +
++            $"flushes/f={(double)_statFlushes / Math.Max(1, _statFrames):F1} destBlits={_statDestBlits} " +
++            $"copies={_statCopies} writes={_statWrites} reads={_statReads}");
++        _statFlushes = _statDestBlits = _statCopies = _statWrites = _statReads = _statFrames = 0;
++        _statWorstMs = 0;
++        _statWindowStart = now;
++    }
++#endif
++
+     public void CopyVram(int sx, int sy, int dx, int dy, int w, int h)
+     {
++#if ANDROID
++        _statCopies++;
++#endif
+         Flush();
+         WritebackDirtyIntersecting(sx, sy, w, h);
+         _vram.CopyRect(sx, sy, dx, dy, w, h);
+@@ -516,6 +546,9 @@ public sealed class GlCore : IGpuBackend
+ 
+     public void WriteVram(int x, int y, int w, int h, ReadOnlySpan<ushort> px)
+     {
++#if ANDROID
++        _statWrites++;
++#endif
+         Flush();
+         _vram.WriteRect(x, y, w, h, px);
+         SyncRtsFromVram(x, y, w, h);
+@@ -523,6 +556,9 @@ public sealed class GlCore : IGpuBackend
+ 
+     public void ReadVram(int x, int y, int w, int h, Span<ushort> px)
+     {
++#if ANDROID
++        _statReads++;
++#endif
+         Flush();
+         WritebackDirtyIntersecting(x, y, w, h);
+         _vram.ReadRect(x, y, w, h, px);
+@@ -605,7 +641,18 @@ public sealed class GlCore : IGpuBackend
+         int readY = Math.Max(0, ry0 * s);
+         int readW = Math.Max(0, (rx1 - rx0 + 1) * s);
+         int readH = Math.Max(0, (ry1 - ry0 + 1) * s);
++#if ANDROID
++        // The GLES prim shader only samples uDest for the PS1 mask check; blending is
++        // fixed-function. Copying the drawn region on every flush breaks the render pass on
++        // tiled mobile GPUs, which made effect-heavy frames (many small flushes) lag.
++        bool needDest = _legacy || _kCheckMask != 0;
++        _statFlushes++;
++        if (needDest) _statDestBlits++;
++        destTex = _vram.BeginDestRead(destTex, destW, destH, readX, readY,
++            needDest ? readW : 0, needDest ? readH : 0);
++#else
+         destTex = _vram.BeginDestRead(destTex, destW, destH, readX, readY, readW, readH);
++#endif
+         RebindTarget(rt);
+ 
+         _gl.UseProgram(_progPrim);
+@@ -771,6 +818,9 @@ public sealed class GlCore : IGpuBackend
+     {
+         if (!Ready || w <= 0 || h <= 0) return (0, 0, 0, GpuHle.OutputAspect, 1f);
+         _frame++;
++#if ANDROID
++        StatFrame();
++#endif
+         Flush();
+ 
+         for (int i = 0; i < _rts.Length; i++)

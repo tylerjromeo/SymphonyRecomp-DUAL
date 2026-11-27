@@ -54,6 +54,19 @@ statements in preserved upstream files describe the original upstream work.
 
 Version: `0.22-framing-menu`, Android version code `22`.
 
+## Changes in this fork
+
+- **MENU → Randomizer**: an Android page for the integrated randomizer
+  (items, enemy drops, relics, starting gear, Death removal, prologue skip, seed).
+  Apply it at the title screen, then start a new game in an empty file. Loading a
+  randomized save re-applies its seed, as on desktop.
+- Faster effects on mobile GPUs: the GLES renderer no longer copies the drawn
+  region of the framebuffer before every batch unless the PS1 mask check needs it.
+  Afterimages, fire and other semi-transparent effects no longer stutter on Adreno.
+  A once-per-second `[GpuStats]` line is logged to logcat (tag `DOTNET`).
+- The game is fixed to landscape; it no longer rotates with the tilt sensor, and
+  the Display → Orientation option is removed.
+
 ## Downloads and installation guides
 
 **[Download version 0.22](https://github.com/pettersdark/SymphonyRecomp-DUAL/releases/tag/v0.22)**
@@ -91,7 +104,7 @@ Choose borders under **Display → Decorative borders**.
 Install Git, .NET 10 SDK with its Android workload, a JDK and the Android SDK.
 
 ```sh
-git clone --recurse-submodules https://github.com/pettersdark/SymphonyRecomp-DUAL.git
+git clone --recurse-submodules https://github.com/tylerjromeo/SymphonyRecomp-DUAL.git
 cd SymphonyRecomp-DUAL
 dotnet workload install android
 ```
@@ -101,14 +114,18 @@ Apply the runtime extension once on a fresh clone:
 ```sh
 git -C RecompOne apply --check ../local-patches/recompone-dual-screen.patch
 git -C RecompOne apply ../local-patches/recompone-dual-screen.patch
+git -C RecompOne apply ../local-patches/recompone-android-perf.patch
 ```
 
-The patch preserves the local changes to the pinned RecompOne submodule.
-It may already be applied in the original development checkout.
+The patches preserve the local changes to the pinned RecompOne submodule and
+must be applied in this order.
+They may already be applied in the original development checkout.
 
 Put your own CUE and its referenced BIN files in `disc/`. Configuration expects
 `disc/Castlevania - Symphony of the Night (USA).cue`; the CUE must reference the
-actual BIN filenames. Generate the game code locally:
+actual BIN filenames. Use real files or hard links, not symlinks: the disc reader
+measures file sizes without following symlinks and then cannot find the stage
+overlays. Generate the game code locally:
 
 ```sh
 dotnet run --project RecompOne/RecompOne.Recompiler -c Release -p:TargetFrameworks=net10.0 -- config/sotn.json

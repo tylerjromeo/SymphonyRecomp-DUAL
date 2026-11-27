@@ -22,7 +22,7 @@ namespace RecompOne.SoTN.Android
     [Activity(Label = "SymphonyRecomp", Icon = "@mipmap/icon", MainLauncher = true, 
               Theme = "@android:style/Theme.NoTitleBar.Fullscreen", 
               ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.SmallestScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.KeyboardHidden,
-              ScreenOrientation = ScreenOrientation.Sensor)]
+              ScreenOrientation = ScreenOrientation.Landscape)]
     public class MainActivity : SilkActivity
     {
         private CompanionDisplayManager? _companionDisplays;
@@ -95,14 +95,10 @@ namespace RecompOne.SoTN.Android
         {
             base.OnPostCreate(savedInstanceState);
 
-            // Restore the saved orientation lock now that the activity exists.
-            CurrentOrientationMode = AndroidSettings.Orientation;
-            RequestedOrientation = CurrentOrientationMode switch
-            {
-                ScreenOrientationMode.LockLandscape => ScreenOrientation.SensorLandscape,
-                ScreenOrientationMode.LockPortrait => ScreenOrientation.SensorPortrait,
-                _ => ScreenOrientation.Sensor
-            };
+            // Always fixed landscape: no sensor rotation, including the 180-degree flip that
+            // SensorLandscape allows. The saved orientation setting is ignored.
+            CurrentOrientationMode = ScreenOrientationMode.LockLandscape;
+            RequestedOrientation = ScreenOrientation.Landscape;
 
             SetupTouchControls();
             _companionDisplays = new CompanionDisplayManager(this);
@@ -143,6 +139,11 @@ namespace RecompOne.SoTN.Android
                 // draws the artwork that fills it. Without it that strip is just black.
                 try { ThroneLeftFill.Register(); }
                 catch (Exception ex) { Console.Error.WriteLine($"[Android] Throne fill registration failed: {ex.Message}"); }
+
+                // Program.cs does this on desktop via RandoMenu.Register(): re-applies a randomizer
+                // seed when a save stamped with one is loaded.
+                try { RandomizerMenu.Register(); }
+                catch (Exception ex) { Console.Error.WriteLine($"[Android] Randomizer registration failed: {ex.Message}"); }
 
                 // Aspect ratio and pad layout are plain statics in the runtime, so restore the
                 // saved choices before the game starts. Orientation is applied in OnPostCreate,
@@ -366,6 +367,7 @@ namespace RecompOne.SoTN.Android
                         .Item("Stats and level", SafeStat(() => $"Lv {Player.Level}"), ShowStatsMenu)
                         .Item("Inventory", "Items, relics, spells", ShowInventoryMenu)
                         .Item("Movement", MovementSummary(), ShowMovementMenu)
+                        .Item("Randomizer", RandomizerMenu.Summary(), () => RandomizerMenu.Show(this, ShowMenuDialog))
                         .Section("Save")
                         .Item("Save state", used == 0 ? "5 slots" : $"{used} of 5 used", ShowSaveStateMenu)
                         .Item("Load state", used == 0 ? "No saves" : $"{used} available", ShowLoadStateMenu)
@@ -682,7 +684,6 @@ namespace RecompOne.SoTN.Android
 
             new MenuSheet(this, "Display")
                 .Section("Screen")
-                .Item("Orientation", orientStr, ShowOrientationSubmenu)
                 .Item("Aspect ratio", aspectStr, ShowAspectRatioSubmenu)
                 .Item("Decorative borders", BorderLabel(AndroidSettings.Border), ShowBordersMenu)
                 .Item("Second screen", _companionDisplays?.Status, ShowCompanionMenu)
@@ -1001,8 +1002,8 @@ namespace RecompOne.SoTN.Android
                     {
                         AndroidSettings.ResetAll();
 
-                        CurrentOrientationMode = ScreenOrientationMode.AutoRotate;
-                        RequestedOrientation = ScreenOrientation.Sensor;
+                        CurrentOrientationMode = ScreenOrientationMode.LockLandscape;
+                        RequestedOrientation = ScreenOrientation.Landscape;
                         if (_touchView != null)
                         {
                             _touchView.TouchVisible = AndroidSettings.DefaultTouchVisible;
