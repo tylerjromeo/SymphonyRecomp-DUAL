@@ -66,6 +66,12 @@ Version: `0.22-framing-menu`, Android version code `22`.
   A once-per-second `[GpuStats]` line is logged to logcat (tag `DOTNET`).
 - The game is fixed to landscape; it no longer rotates with the tilt sensor, and
   the Display → Orientation option is removed.
+- Second screen **TRACKER** tab: relics, Vlad relics and key items as icons, with
+  found counts. Worn key items count as found.
+- Second screen **MAP** looks like the in-game map: explored cells show the castle
+  map art with door gaps, red save rooms and orange warp rooms. Check dots follow
+  the save: shuffled relic spots for an integrated-randomizer seed with relics on,
+  vanilla relic spots otherwise. A check counts as done once its cell is visited.
 
 ## Downloads and installation guides
 

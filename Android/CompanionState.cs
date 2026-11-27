@@ -10,7 +10,8 @@ namespace RecompOne.SoTN.Android;
 // Published once, then never mutated. All PS1 memory reads happen on the game thread.
 internal sealed record CompanionSnapshot(bool Playing, bool Alucard, int Castle,
     byte[] Exploration, int X, int Y, string Status, string InventoryText, long Revision,
-    CompanionItem[]? Items = null, int[]? Equipment = null, CompanionRelic[]? Relics = null, bool MenuOpen = false, int MenuStep = 0);
+    CompanionItem[]? Items = null, int[]? Equipment = null, CompanionRelic[]? Relics = null, bool MenuOpen = false, int MenuStep = 0,
+    TrackerMark[]? Tracker = null, int RandoPreset = 0);
 internal sealed record CompanionItem(bool Hand, int Id, string Name, int BagCount, int WornCount, EquipKind Kind);
 internal sealed record CompanionRelic(int Id, string Name, bool Active);
 
@@ -64,8 +65,10 @@ internal static class CompanionState
                 for (int id = 0; id < Inventory.RelicCount; id++)
                     if (id is not (23 or 24) && (Inventory.GetRelic(id) & 1) != 0)
                         relics.Add(new(id, Name<Relic>(id), Inventory.IsRelicActive(id)));
+            TrackerMark[]? tracker = alucard ? CompanionTracker.Read(m, equipment) : null;
             Volatile.Write(ref _latest, new(true, alucard, castle, packed, x, y, status, inventory, revision, items, equipment, relics.ToArray(), Game.MenuOpen,
-                (int)m.ReadU32(CompanionEquipment.MenuStepAddress)));
+                (int)m.ReadU32(CompanionEquipment.MenuStepAddress), tracker,
+                m.ReadU8(0x8000C000))); // randomizer preset byte (RandoPatch.PresetMemoryOffset)
         }
         catch (Exception ex)
         {

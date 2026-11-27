@@ -20,9 +20,10 @@ internal sealed class CompanionPanel : LinearLayout
     private readonly LinearLayout _equipmentRows;
     private readonly TextView _actionStatus;
     private readonly Button _confirm;
-    private readonly Button _original, _mapTab, _equipmentTab, _relicsTab;
+    private readonly Button _original, _mapTab, _equipmentTab, _relicsTab, _trackerTab;
     private readonly LinearLayout _mapContent, _inventoryContent;
-    private enum PanelPage { Map, Equipment, Relics }
+    private readonly TrackerPage _trackerPage;
+    private enum PanelPage { Map, Equipment, Relics, Tracker }
     private PanelPage _page;
     private bool _choosing;
     private sealed record BrowseSelection(int Slot, int Id, string Name, bool Relic = false, bool WasActive = false);
@@ -51,8 +52,9 @@ internal sealed class CompanionPanel : LinearLayout
         var mapTab = SotnCompanionSkin.Button(context, "MAP", SotnSurface.Tab);
         var inventoryTab = SotnCompanionSkin.Button(context, "EQUIPMENT", SotnSurface.Tab);
         var relicsTab = SotnCompanionSkin.Button(context, "RELICS", SotnSurface.Tab);
-        _mapTab = mapTab; _equipmentTab = inventoryTab; _relicsTab = relicsTab;
-        foreach (var tab in new[] { mapTab, inventoryTab, relicsTab })
+        var trackerTab = SotnCompanionSkin.Button(context, "TRACKER", SotnSurface.Tab);
+        _mapTab = mapTab; _equipmentTab = inventoryTab; _relicsTab = relicsTab; _trackerTab = trackerTab;
+        foreach (var tab in new[] { mapTab, inventoryTab, relicsTab, trackerTab })
         {
             tab.Gravity = GravityFlags.Center;
             tab.LetterSpacing = .035f;
@@ -61,7 +63,8 @@ internal sealed class CompanionPanel : LinearLayout
         mapTab.Selected = true;
         tabs.AddView(mapTab, new LayoutParams(0, LayoutParams.WrapContent, 1) { RightMargin = pad / 4 });
         tabs.AddView(inventoryTab, new LayoutParams(0, LayoutParams.WrapContent, 1) { LeftMargin = pad / 4 });
-        tabs.AddView(relicsTab, new LayoutParams(0, LayoutParams.WrapContent, 1) { LeftMargin = pad / 2 });
+        tabs.AddView(relicsTab, new LayoutParams(0, LayoutParams.WrapContent, 1) { LeftMargin = pad / 4 });
+        tabs.AddView(trackerTab, new LayoutParams(0, LayoutParams.WrapContent, 1) { LeftMargin = pad / 4 });
         AddView(tabs, new LayoutParams(LayoutParams.MatchParent, LayoutParams.WrapContent) { BottomMargin = pad / 2 });
         _map = new ExplorationView(context);
         _inventory = SotnCompanionSkin.Text(context, "", 14);
@@ -115,9 +118,12 @@ internal sealed class CompanionPanel : LinearLayout
         mapContent.AddView(mapFrame, new LayoutParams(LayoutParams.MatchParent, 0, 1));
         AddView(mapContent, new LayoutParams(LayoutParams.MatchParent, 0, 1));
         AddView(inventoryContent, new LayoutParams(LayoutParams.MatchParent, 0, 1));
+        _trackerPage = new TrackerPage(context) { Visibility = ViewStates.Gone };
+        AddView(_trackerPage, new LayoutParams(LayoutParams.MatchParent, 0, 1));
         mapTab.Click += (_, _) => ShowPage(PanelPage.Map);
         inventoryTab.Click += (_, _) => ShowPage(PanelPage.Equipment);
         relicsTab.Click += (_, _) => ShowPage(PanelPage.Relics);
+        trackerTab.Click += (_, _) => ShowPage(PanelPage.Tracker);
         _tick = Tick;
     }
 
@@ -127,8 +133,11 @@ internal sealed class CompanionPanel : LinearLayout
         _mapTab.Selected = page == PanelPage.Map;
         _equipmentTab.Selected = page == PanelPage.Equipment;
         _relicsTab.Selected = page == PanelPage.Relics;
+        _trackerTab.Selected = page == PanelPage.Tracker;
         _mapContent.Visibility = page == PanelPage.Map ? ViewStates.Visible : ViewStates.Gone;
-        _inventoryContent.Visibility = page == PanelPage.Map ? ViewStates.Gone : ViewStates.Visible;
+        _inventoryContent.Visibility = page is PanelPage.Equipment or PanelPage.Relics ? ViewStates.Visible : ViewStates.Gone;
+        _trackerPage.Visibility = page == PanelPage.Tracker ? ViewStates.Visible : ViewStates.Gone;
+        if (page == PanelPage.Tracker) _trackerPage.Render(CompanionState.Latest);
         ResetSelection();
     }
 
@@ -180,6 +189,7 @@ internal sealed class CompanionPanel : LinearLayout
             }
             _map.Snapshot = state;
             _map.Invalidate();
+            if (_page == PanelPage.Tracker) _trackerPage.Render(state);
         }
         var feedback = CompanionEquipment.Feedback;
         // Keep the current tab after a change, cancellation or manual START.
@@ -410,7 +420,27 @@ internal sealed class ExplorationView(Context context) : View(context)
     public bool WholeCastle { get; set; }
     public CompanionSnapshot Snapshot { get; set; } = CompanionState.Latest;
     private readonly Paint _paint = new() { AntiAlias = false };
+    private readonly Paint _artPaint = new() { AntiAlias = false, FilterBitmap = false };
+    private readonly Rect _src = new();
+    private readonly RectF _dst = new();
+    private readonly Bitmap?[] _art = new Bitmap?[2];
+    private readonly bool[] _artTried = new bool[2];
     private readonly global::Android.Graphics.Path _marker = new();
+
+    private Bitmap? MapArt(int castle)
+    {
+        if (castle is < 0 or > 1) return null;
+        if (_artTried[castle]) return _art[castle];
+        _artTried[castle] = true;
+        try
+        {
+            using var stream = Context!.Assets!.Open($"map/Castle{castle + 1}.png");
+            _art[castle] = BitmapFactory.DecodeStream(stream);
+        }
+        catch (Java.IO.IOException) { }
+        catch (System.IO.IOException) { }
+        return _art[castle];
+    }
 
     protected override void OnDraw(Canvas canvas)
     {
@@ -433,6 +463,10 @@ internal sealed class ExplorationView(Context context) : View(context)
         float size = Math.Max(0, Math.Min((Width - 2 * padding) / span, (availableHeight - 2 * padding) / span));
         float left = (Width - size * span) / 2 - originX * size;
         float top = (availableHeight - size * span) / 2 - originY * size;
+        var art = MapArt(s.Castle);
+        // Keep cells and check dots out of the footer when the zoomed view crops the castle.
+        canvas.Save();
+        canvas.ClipRect(0, 0, Width, availableHeight);
         for (int y = 0; y < 64; y++)
             for (int x = 0; x < 64; x++)
             {
@@ -440,6 +474,16 @@ internal sealed class ExplorationView(Context context) : View(context)
                 _paint.Color = Color.Rgb(32, 56, 148);
                 canvas.DrawRect(left + x * size, top + y * size,
                     left + (x + 1) * size, top + (y + 1) * size, _paint);
+                // The castle map art (assets/map, 5 px per cell, rows offset by 15 px as in
+                // the desktop map) has the walls with door gaps, red save rooms and
+                // orange warp rooms. Reveal it cell by cell, as the in-game map does.
+                if (art != null && y * 5 - 15 >= 0)
+                {
+                    _src.Set(x * 5, y * 5 - 15, x * 5 + 5, y * 5 - 10);
+                    _dst.Set(left + x * size, top + y * size, left + (x + 1) * size, top + (y + 1) * size);
+                    canvas.DrawBitmap(art, _src, _dst, _artPaint);
+                    continue;
+                }
                 _paint.Color = Color.Rgb(173, 194, 249);
                 _paint.StrokeWidth = 1;
                 float l = left + x * size, t = top + y * size;
@@ -448,6 +492,27 @@ internal sealed class ExplorationView(Context context) : View(context)
                 if (!CastleExploration.IsVisited(s.Exploration, s.Castle, x, y - 1)) canvas.DrawLine(l, t, l + size, t, _paint);
                 if (!CastleExploration.IsVisited(s.Exploration, s.Castle, x, y + 1)) canvas.DrawLine(l, t + size, l + size, t + size, _paint);
             }
+        // Check locations: like the desktop live map, a check counts as done once its
+        // map cell has been visited (not when the item itself was picked up).
+        int checksTotal = 0, checksDone = 0;
+        float dot = Math.Max(2.5f * density, size * .32f);
+        var checkMode = CompanionChecks.ModeFor(s.RandoPreset);
+        foreach (var (cx0, cy0, castle) in CompanionChecks.For(checkMode))
+        {
+            if (castle != s.Castle) continue;
+            checksTotal++;
+            bool done = CastleExploration.IsVisited(s.Exploration, s.Castle, cx0, cy0);
+            if (done) checksDone++;
+            float ccx = left + (cx0 + .5f) * size, ccy = top + (cy0 + .5f) * size;
+            _paint.SetStyle(Paint.Style.Fill);
+            _paint.Color = done ? Color.Argb(150, 40, 150, 70) : Color.Argb(170, 0, 0, 0);
+            canvas.DrawCircle(ccx, ccy, dot, _paint);
+            _paint.SetStyle(Paint.Style.Stroke);
+            _paint.StrokeWidth = Math.Max(1, density);
+            _paint.Color = done ? Color.Rgb(90, 220, 120) : Color.Rgb(255, 120, 90);
+            canvas.DrawCircle(ccx, ccy, dot, _paint);
+        }
+        _paint.SetStyle(Paint.Style.Fill);
         if (s.X >= 0 && s.Y >= 0)
         {
             float cx = left + (s.X + .5f) * size, cy = top + (s.Y + .5f) * size;
@@ -466,13 +531,16 @@ internal sealed class ExplorationView(Context context) : View(context)
             _paint.Color = SotnCompanionSkin.Gold;
             canvas.DrawPath(_marker, _paint);
         }
+        canvas.Restore();
         _paint.Color = Color.Rgb(43, 57, 91);
         _paint.StrokeWidth = density;
         canvas.DrawLine(8 * density, Height - footer, Width - 8 * density, Height - footer, _paint);
         _paint.Color = SotnCompanionSkin.Muted;
         _paint.SetTypeface(Typeface.Monospace);
         _paint.TextSize = 12 * (Resources?.DisplayMetrics?.ScaledDensity ?? 1);
-        canvas.DrawText(count == 0 ? "No areas explored yet" : $"{count} cells explored · Position: gold", 8 * density, Height - 10 * density, _paint);
+        canvas.DrawText(count == 0 ? "No areas explored yet"
+            : checksTotal == 0 ? $"{count} cells · {CompanionChecks.Label(checkMode)}"
+            : $"{count} cells · {CompanionChecks.Label(checkMode)} {checksDone}/{checksTotal}", 8 * density, Height - 10 * density, _paint);
         ContentDescription = $"Map of {(s.Castle == 0 ? "normal castle" : "inverted castle")}: {count} explored cells";
     }
 
