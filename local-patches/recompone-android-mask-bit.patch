@@ -1,0 +1,85 @@
+diff --git a/RecompOne.Runtime/Gpu/Backends/Common/GlCore.cs b/RecompOne.Runtime/Gpu/Backends/Common/GlCore.cs
+index 43190f3..086602e 100644
+--- a/RecompOne.Runtime/Gpu/Backends/Common/GlCore.cs
++++ b/RecompOne.Runtime/Gpu/Backends/Common/GlCore.cs
+@@ -46,7 +46,7 @@ public sealed class GlCore : IGpuBackend
+     float _kRepX, _kRepY, _kRepW, _kRepH;
+     int _kRepClutCount;
+     int _uTexWindow, _uBlend, _uBlendOpaque, _uSetMask, _uCheckMask, _uPosBias, _uFbInv;
+-    int _uRepRect, _uRepClutCount;
++    int _uRepRect, _uRepClutCount, _uBlendInAlpha = -1;
+     int _uPresentOrigin, _uPresentSize, _uPresentTexSize, _uPresent24Origin, _uPresent24Size;
+ 
+     public bool Ready { get; private set; }
+@@ -94,6 +94,7 @@ public sealed class GlCore : IGpuBackend
+         _uFbInv = _gl.GetUniformLocation(_progPrim, "uFbInv");
+         _uRepRect = _gl.GetUniformLocation(_progPrim, "uRepRect");
+         _uRepClutCount = _gl.GetUniformLocation(_progPrim, "uRepClutCount");
++        _uBlendInAlpha = _gl.GetUniformLocation(_progPrim, "uBlendInAlpha");
+ 
+         _gl.UseProgram(_progPrim);
+         _gl.Uniform1(_gl.GetUniformLocation(_progPrim, "uVram"), 0);
+@@ -716,6 +717,10 @@ public sealed class GlCore : IGpuBackend
+         }
+         else if (!_kTransparent)
+         {
++#if ANDROID
++            // Opaque: alpha keeps the mask bit the shader computed (see GlShaders).
++            if (_uBlendInAlpha >= 0) _gl.Uniform1(_uBlendInAlpha, 0);
++#endif
+             _gl.Disable(EnableCap.Blend);
+             _gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)_count);
+         }
+@@ -723,21 +728,16 @@ public sealed class GlCore : IGpuBackend
+         {
+             _gl.Enable(EnableCap.Blend);
+ #if ANDROID
+-            if (_kBlend == 1)
+-            {
+-                _gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.One);
+-                _gl.BlendEquation(BlendEquationModeEXT.FuncAdd);
+-            }
+-            else if (_kBlend == 2)
+-            {
+-                _gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.One);
+-                _gl.BlendEquation(BlendEquationModeEXT.FuncReverseSubtract);
+-            }
+-            else
+-            {
+-                _gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+-                _gl.BlendEquation(BlendEquationModeEXT.FuncAdd);
+-            }
++            // Semi-transparent: alpha carries the blend factor. The alpha channel itself
++            // (VRAM bit 15) keeps the destination's value instead of being overwritten by
++            // the factor. Modes 1 (B+F) and 3 (B+F/4) both add onto the full background;
++            // mode 3 used to share mode 0's OneMinusSrcAlpha and darkened what was behind it.
++            if (_uBlendInAlpha >= 0) _gl.Uniform1(_uBlendInAlpha, 1);
++            var dstRgb = _kBlend == 0 ? BlendingFactor.OneMinusSrcAlpha : BlendingFactor.One;
++            _gl.BlendFuncSeparate(BlendingFactor.SrcAlpha, dstRgb, BlendingFactor.Zero, BlendingFactor.One);
++            _gl.BlendEquationSeparate(
++                _kBlend == 2 ? BlendEquationModeEXT.FuncReverseSubtract : BlendEquationModeEXT.FuncAdd,
++                BlendEquationModeEXT.FuncAdd);
+             SetBlend(_kBlend switch { 0 => 0.5f, 3 => 0.25f, _ => 1f }, _kBlend == 0 ? 0.5f : 1f);
+             _gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)_count);
+ #else
+diff --git a/RecompOne.Runtime/Gpu/Backends/Common/GlShaders.cs b/RecompOne.Runtime/Gpu/Backends/Common/GlShaders.cs
+index 3bc0c8f..a150509 100644
+--- a/RecompOne.Runtime/Gpu/Backends/Common/GlShaders.cs
++++ b/RecompOne.Runtime/Gpu/Backends/Common/GlShaders.cs
+@@ -555,8 +555,15 @@ internal static class GlShaders
+             // made the pixel invisible - that is why candles, chandeliers and other
+             // breakables did not show up until they broke and their debris was drawn on the
+             // opaque path.
++            //
++            // Only do that for semi-transparent draws (uBlendInAlpha = 1). For opaque draws
++            // the alpha channel is VRAM bit 15 (the PS1 mask/STP bit) and must keep the
++            // mask value FragColor already holds: forcing it to the blend factor set bit 15
++            // on every drawn pixel, which corrupted anything the game later reads back as
++            // texture data - striped Librarian menu text, garbage in the full MP gauge.
+             src = System.Text.RegularExpressions.Regex.Replace(
+-                src, @"BlendColor\s*=\s*([^;]+);", "FragColor.a = ($1).r;");
++                src, @"BlendColor\s*=\s*([^;]+);", "if (uBlendInAlpha != 0) FragColor.a = ($1).r;");
++            src = src.Replace("out vec4 FragColor;", "out vec4 FragColor;\nuniform int uBlendInAlpha;");
+         }
+         else if (src.Contains("#version 300 es") && !src.Contains("precision highp float;"))
+         {

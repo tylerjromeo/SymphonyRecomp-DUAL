@@ -64,6 +64,9 @@ Version: `0.22-framing-menu`, Android version code `22`.
   region of the framebuffer before every batch unless the PS1 mask check needs it.
   Afterimages, fire and other semi-transparent effects no longer stutter on Adreno.
   A once-per-second `[GpuStats]` line is logged to logcat (tag `DOTNET`).
+- Rendering fixes for GLES: opaque draws keep the PS1 mask bit (VRAM bit 15) instead
+  of overwriting it with the blend factor, which fixes the striped Librarian menu and
+  the garbled full MP gauge; blend mode 3 (B+F/4) no longer darkens the background.
 - The game is fixed to landscape; it no longer rotates with the tilt sensor, and
   the Display → Orientation option is removed.
 - Second screen **TRACKER** tab: relics, Vlad relics and key items as icons, with
@@ -121,6 +124,7 @@ Apply the runtime extension once on a fresh clone:
 git -C RecompOne apply --check ../local-patches/recompone-dual-screen.patch
 git -C RecompOne apply ../local-patches/recompone-dual-screen.patch
 git -C RecompOne apply ../local-patches/recompone-android-perf.patch
+git -C RecompOne apply ../local-patches/recompone-android-mask-bit.patch
 ```
 
 The patches preserve the local changes to the pinned RecompOne submodule and
